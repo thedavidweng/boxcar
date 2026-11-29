@@ -267,7 +267,13 @@ func ValidatePackages(packages []Package) (err error) {
 	return nil
 }
 
-func validatePackages(packages []Package) {
+func validatePackages(packages []Package) { validatePackageSet(packages, false) }
+
+// validatePackageSet is validatePackages; extraBases tolerates more than one
+// base package. Only reading an archive for repair (OptimizeOptions.DedupeBase)
+// sets it: KaiDump 1.0.x wrote its "Game" and "Base" selections as two base
+// packages. Writing always uses the strict rule.
+func validatePackageSet(packages []Package, extraBases bool) {
 	binfmt.Require(len(packages) > 0 && len(packages) <= 4096, "NUP needs 1–4096 packages.")
 	baseCount := 0
 	for _, p := range packages {
@@ -275,7 +281,7 @@ func validatePackages(packages []Package) {
 			baseCount++
 		}
 	}
-	binfmt.Require(baseCount <= 1, "NUP v1 permits only one base package.")
+	binfmt.Require(baseCount <= 1 || extraBases, "NUP v1 permits only one base package.")
 	var base *Package
 	for i := range packages {
 		if packages[i].Kind == 0 {

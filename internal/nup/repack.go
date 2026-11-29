@@ -80,6 +80,13 @@ type OptimizeOptions struct {
 	// Transform optionally replaces the package set before it is written:
 	// an opt-in, content-altering step such as snapshot consolidation.
 	Transform func(ctx context.Context, packages []Package) ([]Package, error)
+	// DedupeBase repairs archives holding several base packages of the same
+	// title with identical files (KaiDump 1.0.x "Game" + "Base"): the archive
+	// is read despite the extra bases and only the lowest-version base is
+	// kept, with its own metadata; other packages are kept. It refuses unless
+	// every base matches that one file for file (path, size, SHA-256).
+	// Archives with one base are unaffected. Runs before Transform.
+	DedupeBase bool
 }
 
 // Plan is what optimizing an archive will do, worked out before anything is
@@ -252,7 +259,7 @@ func Optimize(ctx context.Context, path string, opts OptimizeOptions) (res Optim
 	}
 
 	report("Analyzing NUP", 0)
-	a, oerr := openParts(ctx, abs, inParts)
+	a, oerr := openPartsFor(ctx, abs, inParts, opts.DedupeBase)
 	if oerr != nil {
 		return res, oerr
 	}
@@ -272,10 +279,16 @@ func Optimize(ctx context.Context, path string, opts OptimizeOptions) (res Optim
 	res.SizeBefore = a.stamp.size
 	packages := a.Packages()
 	want := source
-	if opts.Transform != nil {
-		packages, err = opts.Transform(ctx, packages)
-		if err != nil {
-			return res, err
+	if opts.DedupeBase || opts.Transform != nil {
+		if opts.DedupeBase {
+			if packages, err = DedupeBases(packages); err != nil {
+				return res, err
+			}
+		}
+		if opts.Transform != nil {
+			if packages, err = opts.Transform(ctx, packages); err != nil {
+				return res, err
+			}
 		}
 		validatePackages(packages)
 		if intended := contentsOf(packages); CompareContents(source, intended) != nil {

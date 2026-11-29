@@ -67,6 +67,7 @@ func runOptimize(args []string) int {
 	force := fs.Bool("force", false, "rewrite archives even when they look already optimized")
 	latest := fs.Bool("latest-snapshot", false, "merge base and updates into one runnable game (changes content; opt-in)")
 	noLatest := fs.Bool("no-latest-snapshot", false, "keep every package (default)")
+	dedupeBase := fs.Bool("dedupe-base", false, "repair archives with several identical base packages (KaiDump 1.0.x Game+Base): keep only the lowest-version base; refuses unless the bases match file for file")
 	split := fs.String("split", "auto", "write each output in parts (name.nup.001, ...) of this size, e.g. 2GiB; fat32 = 4 GiB - 64 KiB; auto = fat32 on FAT volumes only; none")
 	resultJSON := fs.String("result-json", "", "also write the JSON result to this new file")
 
@@ -180,6 +181,7 @@ func runOptimize(args []string) int {
 		MinGain:        gain,
 		SplitSize:      splitSize,
 		LatestSnapshot: *latest && !*noLatest,
+		DedupeBase:     *dedupeBase,
 		Progress:       printer.progress,
 		Finished:       printer.finished,
 	}

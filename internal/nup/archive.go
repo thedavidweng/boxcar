@@ -72,6 +72,10 @@ type Archive struct {
 
 	// Tolerated deviations (ARCHITECTURE.md § Deviations 7 and 8).
 	metaBeforeBlob, emptyOffsets int
+
+	// extraBases accepts more than one base package (read-for-repair only;
+	// see validatePackageSet).
+	extraBases bool
 }
 
 type archiveFile interface {
@@ -92,6 +96,12 @@ func Open(ctx context.Context, path string) (a *Archive, err error) {
 
 // openParts parses the archive made of parts, read in order as one file.
 func openParts(ctx context.Context, path string, parts []string) (a *Archive, err error) {
+	return openPartsFor(ctx, path, parts, false)
+}
+
+// openPartsFor is openParts; extraBases accepts archives with more than one
+// base package so that a repair (DedupeBase) can read them.
+func openPartsFor(ctx context.Context, path string, parts []string, extraBases bool) (a *Archive, err error) {
 	defer binfmt.Recover(&err)
 	var f archiveFile
 	var stamps []partStamp
@@ -119,7 +129,7 @@ func openParts(ctx context.Context, path string, parts []string) (a *Archive, er
 			f.Close()
 		}
 	}()
-	a = &Archive{path: path, f: f}
+	a = &Archive{path: path, f: f, extraBases: extraBases}
 	a.stamp = archiveStamp{parts: stamps}
 	for _, p := range stamps {
 		a.stamp.size += p.size
@@ -318,7 +328,7 @@ func (a *Archive) parse(ctx context.Context) {
 	}
 	a.records = records
 
-	validatePackages(a.packages)
+	validatePackageSet(a.packages, a.extraBases)
 
 	var identityBuf []byte
 	for _, p := range a.packages {

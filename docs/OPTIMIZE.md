@@ -45,6 +45,14 @@ the same canonical layout `boxcar nup --nup-operation pack` writes).
 Zero-length files get the extent offset 0 that the NUP spec requires.
 
 Content-altering operations are opt-in. Today there is one:
+`--dedupe-base` repairs archives that hold several base packages of the same
+title with identical files, as KaiDump 1.0.x wrote when both "Game" and "Base"
+were selected (NUP v1 allows one base, so these archives are otherwise
+refused). Only the lowest-version base is kept, with its own metadata; updates
+and DLC are kept. It refuses unless every base matches that one file for file
+(path, size and SHA-256), so no content is lost. Archives with one base are
+unaffected.
+
 `--latest-snapshot` merges a base game and its updates into the latest
 runnable snapshot (the same merge `pack` performs by default), keeping DLC.
 

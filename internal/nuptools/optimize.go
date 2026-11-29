@@ -48,6 +48,9 @@ type OptimizeOptions struct {
 	// LatestSnapshot consolidates base and updates into one runnable game
 	// (content-altering, so it is opt-in), as pack --latest-snapshot does.
 	LatestSnapshot bool
+	// DedupeBase is nup.OptimizeOptions.DedupeBase: repair archives with
+	// several identical base packages by keeping the lowest-version one.
+	DedupeBase bool
 	// Progress receives per-archive and size-weighted overall progress;
 	// Finished receives each archive's result as soon as it is known. Both
 	// are called from one goroutine at a time.
@@ -207,6 +210,7 @@ func Optimize(ctx context.Context, inputs []string, opts OptimizeOptions) (Batch
 					opts.Progress(BatchProgress{Index: i + 1, Count: len(targets), Path: t.path, Label: label, Percent: pct, Overall: overall()})
 				}
 			}
+			o.DedupeBase = opts.DedupeBase
 			if opts.LatestSnapshot {
 				o.Transform = func(_ context.Context, packages []nup.Package) ([]nup.Package, error) {
 					return CompactPackages(packages)
