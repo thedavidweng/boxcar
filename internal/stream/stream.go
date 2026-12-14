@@ -231,6 +231,39 @@ func (s *Stream) pass(opts *WriteOpts, emit func(chunk []byte) error) error {
 			activePath = ""
 		}
 	}
+	// Cancellation unwinds through flush. Scope the defer to one part so
+	// its handle closes on panic without accumulating across large streams.
+	readFile := func(p *Part, src *hashTracker) error {
+		f, err := os.Open(p.Path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		remaining := p.Size
+		buf := make([]byte, 1<<20)
+		for remaining > 0 {
+			n := int64(len(buf))
+			if remaining < n {
+				n = remaining
+			}
+			read, rerr := io.ReadFull(f, buf[:n])
+			if rerr != nil && !(rerr == io.EOF && int64(read) == n) {
+				return fmt.Errorf("Source changed or short read: %w", rerr)
+			}
+			if int64(read) != n {
+				return fmt.Errorf("Source changed or short read")
+			}
+			pending = append(pending, buf[:read]...)
+			remaining -= int64(read)
+			if src != nil {
+				src.h.Write(buf[:read])
+			}
+			if err := flush(false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for i := range s.parts {
 		p := &s.parts[i]
 		var src *hashTracker
@@ -241,37 +274,9 @@ func (s *Stream) pass(opts *WriteOpts, emit func(chunk []byte) error) error {
 			}
 		}
 		if p.Path != "" {
-			f, err := os.Open(p.Path)
-			if err != nil {
+			if err := readFile(p, src); err != nil {
 				return err
 			}
-			remaining := p.Size
-			buf := make([]byte, 1<<20)
-			for remaining > 0 {
-				n := int64(len(buf))
-				if remaining < n {
-					n = remaining
-				}
-				read, rerr := io.ReadFull(f, buf[:n])
-				if rerr != nil && !(rerr == io.EOF && int64(read) == n) {
-					f.Close()
-					return fmt.Errorf("Source changed or short read: %w", rerr)
-				}
-				if int64(read) != n {
-					f.Close()
-					return fmt.Errorf("Source changed or short read")
-				}
-				pending = append(pending, buf[:read]...)
-				remaining -= int64(read)
-				if src != nil {
-					src.h.Write(buf[:read])
-				}
-				if err := flush(false); err != nil {
-					f.Close()
-					return err
-				}
-			}
-			f.Close()
 			finishTracker()
 		} else {
 			data := p.Data

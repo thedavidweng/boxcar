@@ -187,6 +187,40 @@ func TestWriteToCancellation(t *testing.T) {
 	if err == nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("remove source after cancellation: %v", err)
+	}
+}
+
+func TestSHA256CancellationDuringFile(t *testing.T) {
+	const block = 1 << 20
+	p := writeFile(t, t.TempDir(), "f.bin", bytes.Repeat([]byte{0x33}, 2*block))
+	s, err := New(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var progress []float64
+	var captured []byte
+	_, err = s.SHA256(&WriteOpts{
+		Ctx:    ctx,
+		Block:  block,
+		Hashes: map[string]*[]byte{p: &captured},
+		Progress: func(_ string, done float64) {
+			progress = append(progress, done)
+			cancel()
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(progress) != 1 || progress[0] != 50 || captured != nil {
+		t.Fatalf("progress = %v, captured = %x; want one 50%% checkpoint and no digest", progress, captured)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("remove source after mid-file cancellation: %v", err)
+	}
 }
 
 func TestShortReadSurfaces(t *testing.T) {
