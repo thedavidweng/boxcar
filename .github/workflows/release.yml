@@ -1,28 +1,45 @@
 name: Release
 
 on:
+  pull_request:
+    paths: [".github/workflows/release.yml"]
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: macos-latest
+  build:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+
+      - name: Install lipo without an Apple SDK or signing tools
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@0e217dab9b4aa8656b2f12c4d65c9d89686805cb # v1.3.0
+        with:
+          skip-sdk: "true"
+          install-rcodesign: "false"
 
       - name: Build, package and checksum
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then VERSION=pr-check; fi
           STAGE="dist"
           mkdir -p "$STAGE"
 
@@ -40,7 +57,7 @@ jobs:
             else
               tar -czf "$STAGE/$name.tar.gz" -C "$STAGE" "$name"
             fi
-            rm -rf "$STAGE/$name"
+            rm -rf "${STAGE:?}/${name:?}"
           }
 
           build linux amd64
@@ -50,31 +67,61 @@ jobs:
           build darwin amd64
           build darwin arm64
 
-          # macOS universal binary (Apple Silicon + Intel in one)
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 \
-            go build -trimpath -ldflags "-s -w" -o "$STAGE/boxcar-x86_64" ./cmd/boxcar
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
-            go build -trimpath -ldflags "-s -w" -o "$STAGE/boxcar-arm64e" ./cmd/boxcar
+          # Reuse the exact Darwin binaries shipped in the thin archives.
           UNI="$STAGE/boxcar-$VERSION-darwin-universal"
           mkdir -p "$UNI"
-          lipo -create "$STAGE/boxcar-x86_64" "$STAGE/boxcar-arm64e" -output "$UNI/boxcar"
-          lipo -info "$UNI/boxcar"
-          rm "$STAGE/boxcar-x86_64" "$STAGE/boxcar-arm64e"
+          for arch in amd64 arm64; do
+            name="boxcar-$VERSION-darwin-$arch"
+            tar -xOzf "$STAGE/$name.tar.gz" "$name/boxcar" > "$STAGE/$arch"
+          done
+          lipo -create "$STAGE/amd64" "$STAGE/arm64" -output "$UNI/boxcar"
+          chmod 755 "$UNI/boxcar"
+          lipo "$UNI/boxcar" -verify_arch x86_64 arm64
+          rm "$STAGE/amd64" "$STAGE/arm64"
           cp README.md LICENSE DISCLAIMER.md THIRD_PARTY_NOTICES.md "$UNI/"
           tar -czf "$STAGE/boxcar-$VERSION-darwin-universal.tar.gz" -C "$STAGE" "boxcar-$VERSION-darwin-universal"
           rm -rf "$UNI"
 
-          (cd "$STAGE" && shasum -a 256 *.tar.gz *.zip > SHA256SUMS.txt)
+          (cd "$STAGE" && sha256sum -- *.tar.gz *.zip > SHA256SUMS.txt)
+          (cd "$STAGE" && sha256sum -c SHA256SUMS.txt)
           ls -la "$STAGE"
+
+      - name: Stage release assets
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boxcar-release
+          overwrite: true
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download and verify archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n boxcar-release -D dist
+          (cd dist && sha256sum -c SHA256SUMS.txt)
 
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
+          gh release create --repo "$GITHUB_REPOSITORY" "${GITHUB_REF_NAME}" dist/* \
             --title "Boxcar ${GITHUB_REF_NAME#v}" \
-            --notes-file - <<NOTES
-          # Boxcar ${GITHUB_REF_NAME#v}
+            --notes-file - <<'NOTES'
+          # Boxcar
 
           Go port of [NSP-Box 4.0.0](https://github.com/smarkyie/NSP-Box) — Switch 2 game packager: NSP builder, NUP tools, DLC packager, reversible emulator patch.
 
