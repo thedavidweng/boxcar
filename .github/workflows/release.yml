@@ -76,7 +76,7 @@ jobs:
           done
           lipo -create "$STAGE/amd64" "$STAGE/arm64" -output "$UNI/boxcar"
           chmod 755 "$UNI/boxcar"
-          lipo -verify_arch x86_64 arm64 "$UNI/boxcar"
+          lipo "$UNI/boxcar" -verify_arch x86_64 arm64
           rm "$STAGE/amd64" "$STAGE/arm64"
           cp README.md LICENSE DISCLAIMER.md THIRD_PARTY_NOTICES.md "$UNI/"
           tar -czf "$STAGE/boxcar-$VERSION-darwin-universal.tar.gz" -C "$STAGE" "boxcar-$VERSION-darwin-universal"
